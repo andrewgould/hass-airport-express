@@ -55,7 +55,14 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 SERVICE_JOIN = "join"
 SERVICE_UNJOIN = "unjoin"
 ATTR_LEADER = "leader"
+ATTR_VOLUME = "volume"
 GROUPING_SCHEMA = cv.make_entity_service_schema({vol.Required(ATTR_LEADER): cv.entity_id})
+JOIN_SCHEMA = cv.make_entity_service_schema(
+    {
+        vol.Required(ATTR_LEADER): cv.entity_id,
+        vol.Optional(ATTR_VOLUME): vol.All(vol.Coerce(float), vol.Range(min=0, max=100)),
+    }
+)
 
 # A zeroconf-discovered entry's unique_id is the AirPlay deviceid - the MAC,
 # which is exactly what a leader groups by. A hand-added one is keyed by host.
@@ -158,18 +165,24 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
                 "Apple TV media player other than the leader"
             )
 
-        act = grouping.async_join if call.service == SERVICE_JOIN else grouping.async_unjoin
         changed = {}
         for entity_id, airplay_id in speakers.items():
-            changed[entity_id] = await act(hass, leader, await airplay_id())
+            if call.service == SERVICE_JOIN:
+                changed[entity_id] = await grouping.async_join(
+                    hass, leader, await airplay_id(), call.data.get(ATTR_VOLUME)
+                )
+            else:
+                changed[entity_id] = await grouping.async_unjoin(
+                    hass, leader, await airplay_id()
+                )
         return {"changed": changed}
 
-    for service in (SERVICE_JOIN, SERVICE_UNJOIN):
+    for service, schema in ((SERVICE_JOIN, JOIN_SCHEMA), (SERVICE_UNJOIN, GROUPING_SCHEMA)):
         hass.services.async_register(
             DOMAIN,
             service,
             _grouping,
-            schema=GROUPING_SCHEMA,
+            schema=schema,
             supports_response=SupportsResponse.OPTIONAL,
         )
     return True

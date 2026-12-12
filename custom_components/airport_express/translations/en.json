@@ -44,6 +44,10 @@
         "leader": {
           "name": "Leader",
           "description": "The HomePod or Apple TV (from the Apple TV integration) whose playback to join."
+        },
+        "volume": {
+          "name": "Volume",
+          "description": "Optional starting level for the speaker in the group, 0-100%, like its own slider in Control Center. Only applies when it joins: one already in the group keeps its level. Without this it plays at whatever level it had last time."
         }
       }
     },

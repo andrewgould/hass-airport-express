@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous as vol
 from homeassistant.const import CONF_HOST, CONF_NAME
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
@@ -24,11 +25,19 @@ LEADER = "media_player.kitchen_homepod"
 
 
 class FakeHomePod:
+    """A leader. After a speaker joins it reports the speaker's old level, late."""
+
     def __init__(self, outputs, feature=FeatureState.Available, obeys=True):
         self.audio = MagicMock()
+        self.audio.listener = None
         self.audio.output_devices = list(outputs)
         self.audio.add_output_devices = AsyncMock(side_effect=self._add)
         self.audio.remove_output_devices = AsyncMock(side_effect=self._remove)
+        self.audio.set_volume = AsyncMock(side_effect=self._set_volume)
+        self.speaker_level = None
+        self.old_level = 100.0
+        self.obeys_volume = True
+        self._late_report = None
         self.features = MagicMock()
         self.features.get_feature.return_value = SimpleNamespace(state=feature)
         self.closed = False
@@ -37,6 +46,19 @@ class FakeHomePod:
     async def _add(self, *ids):
         if self._obeys:
             self.audio.output_devices += [EXPRESS for i in ids if i == EXPRESS_ID]
+            self._late_report = asyncio.get_running_loop().call_later(
+                0.02, self._report, self.old_level
+            )
+
+    def _report(self, level):
+        old, self.speaker_level = self.speaker_level, level
+        if self.audio.listener is not None:
+            self.audio.listener.volume_device_update(EXPRESS, old, level)
+
+    async def _set_volume(self, level, output_device=None):
+        assert output_device.identifier == EXPRESS_ID
+        if self.obeys_volume:
+            self._report(level)
 
     async def _remove(self, *ids):
         if self._obeys:
@@ -46,6 +68,8 @@ class FakeHomePod:
 
     def close(self):
         self.closed = True
+        if self._late_report is not None:
+            self._late_report.cancel()
         return set()
 
 
@@ -240,3 +264,72 @@ async def test_homepod_without_psi_falls_back_to_its_device_id(
     with pytest.raises(HomeAssistantError, match="still"):
         await _call(hass, "join", BEDROOM_ENTITY)
     homepod.audio.add_output_devices.assert_awaited_once_with("1E:48:36:18:ED:2C")
+
+
+async def _join_at(hass, entity_id, volume):
+    return await hass.services.async_call(
+        DOMAIN, "join", {"entity_id": entity_id, "leader": LEADER, "volume": volume},
+        blocking=True, return_response=True,
+    )
+
+
+async def test_join_sets_a_starting_volume(hass, stub_monitor, fake_pyatv, homepod):  # noqa: F811
+    entity_id = await _setup(hass)
+    assert await _join_at(hass, entity_id, 60) == {"changed": {entity_id: True}}
+    # Set after the leader reported the old 100%, so the report didn't undo it.
+    homepod.audio.set_volume.assert_awaited_once()
+    assert homepod.audio.set_volume.await_args.args == (60.0,)
+    assert homepod.speaker_level == 60.0
+    assert homepod.closed
+
+
+async def test_join_without_volume_leaves_the_level_alone(
+    hass, stub_monitor, fake_pyatv, homepod  # noqa: F811
+):
+    entity_id = await _setup(hass)
+    await _call(hass, "join", entity_id)
+    homepod.audio.set_volume.assert_not_awaited()
+
+
+async def test_volume_already_right_is_not_sent(hass, stub_monitor, fake_pyatv, homepod):  # noqa: F811
+    homepod.old_level = 60.0
+    entity_id = await _setup(hass)
+    await _join_at(hass, entity_id, 60)
+    homepod.audio.set_volume.assert_not_awaited()
+
+
+async def test_speaker_already_grouped_keeps_its_level(
+    hass, stub_monitor, fake_pyatv, homepod  # noqa: F811
+):
+    homepod.audio.output_devices = [KITCHEN, EXPRESS]
+    entity_id = await _setup(hass)
+    assert await _join_at(hass, entity_id, 60) == {"changed": {entity_id: False}}
+    homepod.audio.set_volume.assert_not_awaited()
+
+
+async def test_ignored_volume_still_counts_as_joined(
+    hass, stub_monitor, fake_pyatv, homepod, caplog  # noqa: F811
+):
+    homepod.obeys_volume = False
+    entity_id = await _setup(hass)
+    with (
+        patch("custom_components.airport_express.grouping.VOLUME_CONFIRM_SECONDS", 0.05),
+    ):
+        assert await _join_at(hass, entity_id, 60) == {"changed": {entity_id: True}}
+    assert homepod.audio.set_volume.await_count == 2
+    assert "reports 100.0" in caplog.text
+
+
+async def test_volume_out_of_range_is_rejected(hass, stub_monitor, fake_pyatv):  # noqa: F811
+    entity_id = await _setup(hass)
+    with pytest.raises(vol.Invalid):
+        await _join_at(hass, entity_id, 150)
+
+
+async def test_unjoin_takes_no_volume(hass, stub_monitor, fake_pyatv):  # noqa: F811
+    entity_id = await _setup(hass)
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(
+            DOMAIN, "unjoin", {"entity_id": entity_id, "leader": LEADER, "volume": 60},
+            blocking=True,
+        )

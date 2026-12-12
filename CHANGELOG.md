@@ -3,6 +3,33 @@
 Versions follow [semantic versioning](https://semver.org/). The version in
 `manifest.json` is what HACS installs, and each release tag must match it.
 
+## 1.3.0
+
+- **Set a speaker's starting volume when it joins.** `airport_express.join`
+  takes an optional `volume` (0–100). A speaker joins a group at whatever level
+  it had last time, often 100%. With `volume`, the speaker that joins is set to
+  that level instead, as if you'd moved its slider under the group in Control
+  Center. The leader and the rest of the group don't change.
+
+  ```yaml
+  - action: airport_express.join
+    target:
+      entity_id: binary_sensor.court_yard_airplay_active
+    data:
+      leader: media_player.kitchen_homepod
+      volume: 60
+  ```
+
+- Only a speaker that actually joins is set. One that's already in the group
+  keeps its level, so a level someone has changed since isn't reset.
+- A moment after a speaker joins, the leader reports the level the speaker had
+  last time, and that report overrides a level sent before it. `join` waits up
+  to 5 seconds for it, then sets the level and waits for the leader to confirm,
+  trying twice. If the level still doesn't take, a warning is logged and the
+  join still counts as done.
+- `unjoin` doesn't take a `volume`. Without `volume`, `join` works exactly as
+  before.
+
 ## 1.2.1
 
 - **An icon.** The integration now ships its own icon (a base-station box with

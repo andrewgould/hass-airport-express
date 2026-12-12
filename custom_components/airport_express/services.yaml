@@ -12,6 +12,16 @@ join:
         entity:
           integration: apple_tv
           domain: media_player
+    volume:
+      required: false
+      example: 60
+      selector:
+        number:
+          min: 0
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+          mode: slider
 unjoin:
   target:
     entity:

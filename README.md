@@ -32,7 +32,8 @@ the one boolean that automations actually need.
 - Zeroconf discovery: an Express on the network is offered to you, no YAML
 - **`airport_express.join` / `airport_express.unjoin`** actions that add the Express (or, since
   1.2.0, another HomePod) to a HomePod's (or Apple TV's) playback and take it out again — see
-  [Grouping](#grouping-with-a-homepod)
+  [Grouping](#grouping-with-a-homepod). Since 1.3.0 `join` can also set the speaker's starting
+  volume in the group
 
 **Non-goals**, all of them hardware limits rather than missing features:
 
@@ -137,6 +138,31 @@ UUID beginning with roughly its MAC), not by its AirPlay device id, so that's wh
 leader can't be its own target. Measured 2026-11-08 with the Kitchen HomePod playing Apple Music:
 the Bedroom HomePod mini was listed 2.2s after the request and gone 2.5s after removal, with the
 kitchen playing throughout.
+
+### Starting volume
+
+A speaker joins a group at whatever level it had the last time it was in one, which is often 100%.
+Give `join` a `volume` (0–100, the same scale as the speaker's own slider under a group in Control
+Center) and the speaker is set to that level as it joins:
+
+```yaml
+actions:
+  - action: airport_express.join
+    target:
+      entity_id: binary_sensor.court_yard_airplay_active
+    data:
+      leader: media_player.kitchen_homepod
+      volume: 60
+```
+
+It's a starting point, not a lock: change it from Control Center afterwards as usual. A speaker that
+was already in the group keeps its level. Only that one speaker changes; the leader and anything else
+in the group stay where they are.
+
+A moment after a speaker joins, the leader reports the level the speaker had last time, and a level
+sent before that report gets overwritten by it. So `join` waits up to 5 seconds for the report, sets
+the level, and waits for the leader to confirm it, trying twice. If it still doesn't take, that's
+logged as a warning and the action still succeeds, because the speaker is in the group and playing.
 
 ### Behaviour
 
