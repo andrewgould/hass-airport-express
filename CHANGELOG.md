@@ -3,6 +3,18 @@
 Versions follow [semantic versioning](https://semver.org/). The version in
 `manifest.json` is what HACS installs, and each release tag must match it.
 
+## 1.3.1
+
+- **The diagnostic attributes keep up with the device.** `airplay_flags`,
+  `raop_flags`, `info_flags` and their `_active` counterparts were only
+  published when the sensor itself turned on or off, so a source that changed
+  in between (typically `/info`, which is polled and lags mDNS) could show an
+  old value for a whole session. They're now published whenever a reading
+  changes. A reading that repeats unchanged still writes nothing, and when the
+  sensor turns on or off is unaffected. Thanks to
+  [@lchfabbri](https://github.com/lchfabbri) for the report and diagnosis
+  ([#8](https://github.com/andrewgould/hass-airport-express/issues/8)).
+
 ## 1.3.0
 
 - **Set a speaker's starting volume when it joins.** `airport_express.join`

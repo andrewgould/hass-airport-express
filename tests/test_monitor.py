@@ -140,3 +140,30 @@ async def test_a_refreshed_active_reading_keeps_the_sensor_on():
         await monitor._tick_once()
 
     assert reported == [True]
+
+
+async def test_a_reading_that_changes_without_a_transition_is_still_announced():
+    """/info lags mDNS: it catches up after the sensor is already on."""
+    states: list[bool] = []
+    readings: list[dict[str, str]] = []
+    monitor = DeviceMonitor(
+        device=_device(), info_poll_seconds=45,
+        on_state=lambda dev, active: states.append(active), monotonic=FakeClock(),
+        on_observation=lambda: readings.append(
+            {source: obs.raw for source, obs in monitor.latest.items()}
+        ),
+    )
+
+    await monitor._record(state.Observation("info", False, "4"))
+    await monitor._record(state.Observation("airplay", True, "0x804"))
+    assert states == [False, True]
+    assert readings == []                   # on_state already covered both
+
+    await monitor._record(state.Observation("info", True, "2052"))
+    assert states == [False, True]
+    assert readings == [{"info": "2052", "airplay": "0x804"}]
+
+    # Repeats of the same reading, and bare ticks, have nothing to announce.
+    await monitor._record(state.Observation("info", True, "2052"))
+    await monitor._tick_once()
+    assert len(readings) == 1

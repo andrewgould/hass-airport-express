@@ -84,6 +84,29 @@ async def test_raw_flags_are_exposed_for_diagnosis(hass, stub_monitor):
     assert attrs["info_active"] == "unknown"
 
 
+async def test_attributes_update_while_the_sensor_stays_on(hass, stub_monitor):
+    """Issue #8: a source catching up mid-stream must show without an on/off change."""
+    entry = await _setup(hass)
+    monitor = hass.data[DOMAIN][entry.entry_id].monitor
+    entity_id = _entity_id(hass, entry)
+
+    await monitor._record(state.Observation("info", False, "4"))
+    for _ in range(3):                      # past any confirm_observations default
+        await monitor._record(state.Observation("airplay", True, "0x804"))
+    await hass.async_block_till_done()
+    before = hass.states.get(entity_id)
+    assert before.state == "on"
+    assert before.attributes["info_flags"] == "4"
+
+    await monitor._record(state.Observation("info", True, "2052"))
+    await hass.async_block_till_done()
+    after = hass.states.get(entity_id)
+    assert after.state == "on"
+    assert after.attributes["info_flags"] == "2052"
+    assert after.attributes["info_active"] == "True"
+    assert after.last_changed == before.last_changed
+
+
 async def test_unload_stops_the_monitor(hass, stub_monitor):
     entry = await _setup(hass)
     assert await hass.config_entries.async_unload(entry.entry_id)

@@ -91,6 +91,7 @@ class AirPortExpressRuntime:
             info_poll_seconds=config.get(CONF_INFO_POLL_SECONDS, DEFAULT_INFO_POLL_SECONDS),
             on_state=self._handle_state,
             session=async_get_clientsession(hass),
+            on_observation=self._handle_observation,
         )
         self.active = False
         self._tasks: list[asyncio.Task] = []
@@ -114,6 +115,10 @@ class AirPortExpressRuntime:
 
     def _handle_state(self, device: DeviceConfig, active: bool) -> None:
         self.active = active
+        async_dispatcher_send(self.hass, self.signal)
+
+    def _handle_observation(self) -> None:
+        """A per-source reading changed; the entity's attributes show those."""
         async_dispatcher_send(self.hass, self.signal)
 
     async def async_setup(self) -> None:

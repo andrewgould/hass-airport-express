@@ -28,6 +28,8 @@ AIRPLAY_TYPE = "_airplay._tcp.local."
 
 # Callback invoked with the debounced, confirmed boolean whenever it changes.
 StateCallback = Callable[[DeviceConfig, bool], None]
+# Callback invoked when a source's reading changes but the confirmed boolean doesn't.
+ObservationCallback = Callable[[], None]
 
 
 class Debouncer:
@@ -104,10 +106,12 @@ class DeviceMonitor:
         on_state: StateCallback,
         monotonic: Callable[[], float] = time.monotonic,
         session: aiohttp.ClientSession | None = None,
+        on_observation: ObservationCallback | None = None,
     ) -> None:
         self._device = device
         self._info_poll_seconds = info_poll_seconds
         self._on_state = on_state
+        self._on_observation = on_observation
         self._session = session
         self._now = monotonic
         self._debouncer = Debouncer(device, monotonic=monotonic)
@@ -242,12 +246,24 @@ class DeviceMonitor:
     # --- fan-in --------------------------------------------------------------
     async def _record(self, obs: state.Observation) -> None:
         async with self._lock:
+            previous = self._latest.get(obs.source)
             self._latest[obs.source] = (obs, self._now())
-            await self._reevaluate_locked()
+            reported = await self._reevaluate_locked()
+            # A source can change its reading without moving the combined state
+            # (/info catching up with mDNS, say). Pass that on too, or whatever
+            # displays `latest` stays stale until the next on/off transition.
+            # Unchanged readings, and ones on_state just covered, stay quiet.
+            if (
+                self._on_observation is not None
+                and not reported
+                and (previous is None or previous[0] != obs)
+            ):
+                self._on_observation()
 
-    async def _reevaluate_locked(self) -> None:
+    async def _reevaluate_locked(self) -> bool:
         """Re-derive the combined state from cached per-source observations and
-        feed it to the debouncer. Must be called with self._lock held.
+        feed it to the debouncer. Must be called with self._lock held. Returns
+        True if that produced a state change (and so an on_state call).
 
         mDNS TXT updates are edge-triggered -- a source that's still actively
         streaming won't emit a new event while its value stays unchanged. Feeding
@@ -262,6 +278,7 @@ class DeviceMonitor:
         changed = self._debouncer.observe(combined)
         if changed is not None:
             self._on_state(self._device, changed)
+        return changed is not None
 
     async def tick_debouncer(self) -> None:
         """Periodically re-affirm state from cached observations. Cheap; run
