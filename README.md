@@ -212,10 +212,13 @@ Assistant's **Apple TV** integration. No extra pairing is needed.
 
 ## Development
 
+Ideas, bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ```bash
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements_test.txt
+pip install -r requirements_test.txt ruff
 pytest -q
+ruff check .
 ```
 
 `state.py` and `monitor.py` are deliberately free of Home Assistant imports, so the decision function
